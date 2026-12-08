@@ -1,0 +1,58 @@
+# =====================================================================
+# notify-service  -  CONSUMIDOR de comandos RabbitMQ (no es publico: no tiene DB ni pasa por API Gateway)
+#   q.cmd.email   -> envia el correo al cliente
+#   q.cmd.kitchen -> imprime el ticket de cocina
+#   q.cmd.invoice -> genera la boleta
+# Cada cola tiene su DLQ (q.cmd.*.dlq) enlazada por el exchange cmd.dead.dlx.
+# =====================================================================
+server:
+  port: ${SERVER_PORT:8085}
+
+spring:
+  application:
+    name: notify-service
+
+  # ---- RabbitMQ: clúster de 2 nodos. Con 2 direcciones, si un nodo cae el cliente reconecta al otro ----
+  rabbitmq:
+    addresses: ${RABBITMQ_ADDRESSES:localhost:5672}
+    username: ${RABBITMQ_USER:pedidos360}
+    password: ${RABBITMQ_PASSWORD:pedidos360}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    connection-timeout: 5s
+    listener:
+      simple:
+        acknowledge-mode: manual        # ACK/NACK explicitos en el codigo (buena practica del caso)
+        prefetch: 10                    # mensajes sin confirmar por consumidor
+        concurrency: 1
+        max-concurrency: 3
+        default-requeue-rejected: false # un rechazo NO vuelve a la cola: va a la DLQ
+        missing-queues-fatal: false     # arranca aunque las colas aun no existan (las crea el broker / rabbit-admin)
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+pedidos360:
+  notify:
+    # Prueba de DLQ: los comandos EMAIL_SEND cuyo destinatario termina en este dominio fallan siempre
+    # (simula un proveedor de correo caido): 1 reintento y luego a la DLQ.
+    failure-email-domain: ${DEMO_FAILURE_EMAIL_DOMAIN:fail.pedidos360.test}
+    # true  = el servicio consume las DLQ y deja cada mensaje muerto en el log (indicador "logear mensajes no entregados")
+    # false = los mensajes quedan en la DLQ para verlos en el Management UI (http://<host>:15672)
+    dlq-consumer-enabled: ${NOTIFY_DLQ_CONSUMER_ENABLED:true}
+    idempotency-cache-size: 10000
+
+  rabbit:
+    queues:
+      email: q.cmd.email
+      kitchen: q.cmd.kitchen
+      invoice: q.cmd.invoice
+    dlqs:
+      email: q.cmd.email.dlq
+      kitchen: q.cmd.kitchen.dlq
+      invoice: q.cmd.invoice.dlq

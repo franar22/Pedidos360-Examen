@@ -1,0 +1,142 @@
+### Pruebas manuales (VS Code "REST Client" o IntelliJ HTTP Client)
+### @gw = URL de API Gateway (o http://localhost si pruebas directo: cada servicio en su puerto). @token = JWT de Cognito (id_token)
+@gw = https://TU_API_ID.execute-api.us-east-1.amazonaws.com
+# Puertos locales: catalog 8081 | order 8082 | rabbit-admin 8083 | kafka-admin 8084 | notify 8085 | audit 8086 | report 8087
+@token = PEGAR_AQUI_EL_JWT
+
+### 0. Salud (publico, sin token)
+GET {{gw}}/api/catalog/health
+
+### 1. Sin token -> 401 (API Gateway rechaza)
+GET {{gw}}/api/orders
+
+### 1b. Token invalido -> 401
+GET {{gw}}/api/orders
+Authorization: Bearer abc.def.ghi
+
+### 2. Catalogo
+GET {{gw}}/api/catalog/products
+Authorization: Bearer {{token}}
+
+### 3. Crear pedido -> PedidoCreado en Kafka + EMAIL_SEND en RabbitMQ
+POST {{gw}}/api/orders
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"items":[{"productId":1,"quantity":2}]}
+
+### 4. Aceptar pedido (ADMIN/OPERADOR): reserva stock + EMAIL_SEND + KITCHEN_TICKET
+PUT {{gw}}/api/orders/1/status
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"status":"ACEPTADO"}
+
+### 4b. Listado con filtros (estado y rango de fechas)
+GET {{gw}}/api/orders?status=ACEPTADO&from=2026-01-01T00:00:00&to=2027-01-01T00:00:00
+Authorization: Bearer {{token}}
+
+### 5. Timeline de auditoria (ADMIN/AUDITOR) - escrita por audit-service desde Kafka
+GET {{gw}}/api/audit/events?orderId=1
+Authorization: Bearer {{token}}
+
+###
+GET {{gw}}/api/audit/orders/1/timeline
+Authorization: Bearer {{token}}
+
+### 6. KPIs (ADMIN) - report-service desde Kafka
+GET {{gw}}/api/report/kpis?range=last24h
+Authorization: Bearer {{token}}
+
+###
+GET {{gw}}/api/report/top-products?range=last7d
+Authorization: Bearer {{token}}
+
+### ============ RabbitMQ admin (ADMIN) ============
+### R1. Estado del cluster (deben verse 2 nodos)
+GET {{gw}}/api/rabbit/cluster
+Authorization: Bearer {{token}}
+
+### R2. Colas y DLQ
+GET {{gw}}/api/rabbit/queues
+Authorization: Bearer {{token}}
+
+### R3. Exchanges / Bindings
+GET {{gw}}/api/rabbit/exchanges
+Authorization: Bearer {{token}}
+
+###
+GET {{gw}}/api/rabbit/bindings
+Authorization: Bearer {{token}}
+
+### R4. Crear cola con DLQ propia
+POST {{gw}}/api/rabbit/queues
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"name":"q.cmd.demo","deadLetterExchange":"cmd.dead.dlx","deadLetterRoutingKey":"email.send"}
+
+### R5. Crear exchange topic
+POST {{gw}}/api/rabbit/exchanges
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"name":"cmd.demo","type":"topic","durable":true}
+
+### R6. Crear binding
+POST {{gw}}/api/rabbit/bindings
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"exchange":"cmd.demo","queue":"q.cmd.demo","routingKey":"demo.#"}
+
+### R7. Eliminar binding / cola / exchange
+DELETE {{gw}}/api/rabbit/bindings?exchange=cmd.demo&queue=q.cmd.demo&routingKey=demo.%23
+Authorization: Bearer {{token}}
+
+###
+DELETE {{gw}}/api/rabbit/queues/q.cmd.demo
+Authorization: Bearer {{token}}
+
+###
+DELETE {{gw}}/api/rabbit/exchanges/cmd.demo
+Authorization: Bearer {{token}}
+
+### R8. Mensaje con JSON roto -> DLQ (demostrar carta muerta)
+POST {{gw}}/api/rabbit/publish
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"exchange":"cmd.direct","routingKey":"email.send","payload":"esto-no-es-json"}
+
+### R9. Ver el contenido de una DLQ sin consumirla
+GET {{gw}}/api/rabbit/queues/q.cmd.email.dlq/messages?count=5
+Authorization: Bearer {{token}}
+
+### R10. Recrear la topologia base si alguien la borro
+POST {{gw}}/api/rabbit/topology/bootstrap
+Authorization: Bearer {{token}}
+
+### ============ Kafka admin (ADMIN) ============
+### K1. Cluster y topicos (2 de negocio con 3 particiones x 3 replicas)
+GET {{gw}}/api/kafka/cluster
+Authorization: Bearer {{token}}
+
+###
+GET {{gw}}/api/kafka/topics
+Authorization: Bearer {{token}}
+
+### K2. Detalle del topico de pedidos
+GET {{gw}}/api/kafka/topics/pedidos360.pedidos.eventos
+Authorization: Bearer {{token}}
+
+### K3. Cambiar la retencion en vivo (7 dias -> 3 dias)
+PUT {{gw}}/api/kafka/topics/pedidos360.pedidos.eventos/config
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{"set":{"retention.ms":"259200000"}}
+
+### K4. Consumer groups y lag
+GET {{gw}}/api/kafka/consumer-groups
+Authorization: Bearer {{token}}

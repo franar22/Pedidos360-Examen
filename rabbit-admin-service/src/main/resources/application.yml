@@ -1,0 +1,47 @@
+# =====================================================================
+# rabbit-admin-service  -  administrador del clúster RabbitMQ
+# Usa la Management HTTP API (puerto 15672) de los nodos: crea/lista/elimina colas, exchanges y bindings.
+# =====================================================================
+server:
+  port: ${SERVER_PORT:8083}
+
+spring:
+  application:
+    name: rabbit-admin-service
+
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${COGNITO_ISSUER_URI:https://cognito-idp.us-east-1.amazonaws.com/us-east-1_ULZawCXgF}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      show-details: never
+
+springdoc:
+  api-docs:
+    enabled: true
+  swagger-ui:
+    enabled: true
+    path: /doc/swagger-ui.html
+
+pedidos360:
+  cors:
+    allowed-origins: ${CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000}
+
+  rabbit:
+    # URLs de la API de gestion de TODOS los nodos (separadas por coma): si el primero no responde se usa el siguiente
+    management-urls: ${RABBITMQ_MANAGEMENT_URLS:http://localhost:15672}
+    username: ${RABBITMQ_USER:pedidos360}
+    password: ${RABBITMQ_PASSWORD:pedidos360}
+    vhost: ${RABBITMQ_VHOST:/}
+    connect-timeout-ms: 3000
+    read-timeout-ms: 8000
+    # Elementos de la topologia base: no se pueden borrar sin ?force=true
+    protected-prefixes: q.cmd.,cmd.,amq.

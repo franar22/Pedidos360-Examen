@@ -1,0 +1,73 @@
+# =====================================================================
+# Pedidos360 - CLUSTER RABBITMQ (2 nodos) con Docker Compose
+#
+#   * rabbit1 y rabbit2  -> un unico clúster (rabbit@rabbit1 + rabbit@rabbit2), se une solo (classic_config)
+#   * Topologia cargada al arrancar desde definitions.json:
+#       - 3 colas de trabajo   q.cmd.email | q.cmd.kitchen | q.cmd.invoice
+#       - 3 DLQ                q.cmd.email.dlq | q.cmd.kitchen.dlq | q.cmd.invoice.dlq
+#       - exchanges            cmd.direct (direct) | cmd.topic (topic) | cmd.dead.dlx (direct, para las DLQ)
+#       - politica ha-all      cada cola se replica en AMBOS nodos: si cae un nodo, la otra copia atiende
+#   * Management UI            http://localhost:15672 (nodo 1)  |  http://localhost:15673 (nodo 2)
+#
+# Levantar solo RabbitMQ (archivo independiente y funcional):
+#   docker compose -f infra/rabbitmq/docker-compose.rabbitmq.yml up -d
+#   docker exec rabbit1 rabbitmqctl cluster_status        # debe listar los 2 nodos en "Running Nodes"
+#
+# Credenciales (variables opcionales; por defecto pedidos360 / pedidos360):
+#   RABBITMQ_USER, RABBITMQ_PASSWORD, RABBITMQ_ERLANG_COOKIE
+# Memoria aproximada: 2 x ~350 MB.
+# =====================================================================
+name: pedidos360
+
+x-rabbit: &rabbit
+  image: rabbitmq:3.13-management
+  restart: unless-stopped
+  environment: &rabbit-env
+    RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-pedidos360}
+    RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-pedidos360}
+    # Misma cookie en todos los nodos = pueden formar clúster
+    RABBITMQ_ERLANG_COOKIE: ${RABBITMQ_ERLANG_COOKIE:-pedidos360-erlang-cookie}
+  healthcheck:
+    test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping"]
+    interval: 15s
+    timeout: 10s
+    retries: 12
+    start_period: 40s
+
+services:
+  rabbit1:
+    <<: *rabbit
+    container_name: rabbit1
+    hostname: rabbit1
+    environment:
+      <<: *rabbit-env
+      RABBITMQ_NODENAME: rabbit@rabbit1
+    ports:
+      - "5672:5672"      # AMQP
+      - "15672:15672"    # Management UI / API
+    volumes:
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./definitions.json:/etc/rabbitmq/definitions.json:ro
+      - rabbit1-data:/var/lib/rabbitmq
+
+  rabbit2:
+    <<: *rabbit
+    container_name: rabbit2
+    hostname: rabbit2
+    depends_on:
+      rabbit1:
+        condition: service_healthy
+    environment:
+      <<: *rabbit-env
+      RABBITMQ_NODENAME: rabbit@rabbit2
+    ports:
+      - "5673:5672"
+      - "15673:15672"
+    volumes:
+      - ./rabbitmq.conf:/etc/rabbitmq/rabbitmq.conf:ro
+      - ./definitions.json:/etc/rabbitmq/definitions.json:ro
+      - rabbit2-data:/var/lib/rabbitmq
+
+volumes:
+  rabbit1-data:
+  rabbit2-data:
